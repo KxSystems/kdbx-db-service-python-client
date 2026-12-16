@@ -5,6 +5,7 @@ from typing import Any, List, Optional
 
 from .endpoints import assembly_params, rest_path
 from .errors import DbServiceError
+from .utils import apply_options, validate_required_string
 
 REST_ACCEPT_JSON = "application/json"
 REST_ACCEPT_BINARY = "application/octet-stream, application/json"
@@ -22,7 +23,9 @@ def delete_rows(
     startTS: Optional[Any] = None,
     endTS: Optional[Any] = None,
     assembly: Optional[str] = None,
+    **options: Any,
 ) -> Any:
+    validate_required_string(table, "table")
     params = assembly_params(session, assembly)
     _check_filter(filter)
 
@@ -31,6 +34,7 @@ def delete_rows(
         body["startTS"] = _to_delete_timestamp(startTS, "startTS")
     if endTS is not None:
         body["endTS"] = _to_delete_timestamp(endTS, "endTS")
+    apply_options(body, options)
 
     if session.mode == "rest":
         return session._rest.request(
@@ -44,6 +48,7 @@ def delete_rows(
 
 
 def get_delete(session, *, job_id: str, assembly: Optional[str] = None) -> Any:
+    validate_required_string(job_id, "job_id")
     params = assembly_params(session, assembly)
     if session.mode == "rest":
         path = rest_path(session.options, "get_delete", jobId=job_id)
@@ -52,6 +57,7 @@ def get_delete(session, *, job_id: str, assembly: Optional[str] = None) -> Any:
 
 
 def cancel_delete(session, *, job_id: str, assembly: Optional[str] = None) -> Any:
+    validate_required_string(job_id, "job_id")
     params = assembly_params(session, assembly)
     if session.mode == "rest":
         path = rest_path(session.options, "cancel_delete", jobId=job_id)
