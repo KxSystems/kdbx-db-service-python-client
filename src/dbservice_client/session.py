@@ -11,7 +11,7 @@ from .endpoints import assembly_params, rest_path
 from .errors import DbServiceClosedError, DbServiceConnectionError, DbServiceError
 from .ingest import cancel_import, get_import, import_data, import_database, import_files
 from .qipc import QipcClient
-from .query import query_simple, query_q, query_sql, query_preview
+from .query import get_meta, query_simple, query_q, query_sql, query_preview, udf
 from .rest import RestClient
 from .tables import create_table, describe_table, drop_table, list_tables
 
@@ -25,9 +25,8 @@ class Session:
         mode: "rest" or "qipc". Defaults to "rest".
         endpoint: Endpoint override. Defaults are used if omitted.
         api_key: API key for authentication.
-        assembly: Default assembly to route table, import, delete and configuration
-            export calls to. Only needed when the service is configured with more
-            than one assembly.
+        assembly: Default assembly to route calls to. Only needed when the service is
+            configured with more than one assembly.
 
     Defaults (local dev):
       - mode defaults to 'rest'
@@ -49,9 +48,8 @@ class Session:
             mode: "rest" or "qipc". Defaults to "rest".
             endpoint: Endpoint override. Defaults are used if omitted.
             api_key: API key for authentication.
-            assembly: Default assembly to route table, import, delete and configuration
-                export calls to. Only needed when the service is configured with more
-                than one assembly.
+            assembly: Default assembly to route calls to. Only needed when the service
+                is configured with more than one assembly.
         """
         self.pykx_licensed = self._pykx_is_licensed()
         if mode is None:
@@ -61,9 +59,6 @@ class Session:
 
         if endpoint is None:
             endpoint = "http://localhost:8080" if mode == "rest" else "localhost:5040"
-
-        if assembly is not None and mode != "rest":
-            raise ValueError("assembly is only supported in REST mode")
 
         self.mode: Mode = mode
         self.api_key = api_key
@@ -78,6 +73,7 @@ class Session:
         qipc_apis.setdefault("query_sql", ".query.sql")
         qipc_apis.setdefault("query_q", ".query.q")
         qipc_apis.setdefault("query_preview", ".query.preview")
+        qipc_apis.setdefault("get_meta", ".kxi.getMeta")
 
         self._closed = False
 
@@ -108,11 +104,13 @@ class Session:
         *,
         endpoint: Optional[str] = None,
         api_key: Optional[str] = None,
+        assembly: Optional[str] = None,
     ) -> "Session":
         return cls(
             api_key=api_key,
             endpoint=endpoint,
             mode="qipc",
+            assembly=assembly,
         )
 
     def info(self) -> dict:
@@ -200,6 +198,7 @@ class Session:
         primaryKeys: Optional[list[str]] = None,
         columns: list[dict],
         assembly: Optional[str] = None,
+        **options: Any,
     ) -> Any:
         """Create a table.
 
@@ -215,6 +214,8 @@ class Session:
             primaryKeys: Primary key columns.
             columns: Column definitions. Required.
             assembly: Assembly to route this call to. Defaults to the session assembly.
+            **options: Any other request field accepted by the endpoint, forwarded to
+                the service unchanged. ``None`` values are dropped.
         """
         self._ensure_open()
         self._ensure_mode_ready()
@@ -231,6 +232,7 @@ class Session:
             primaryKeys=primaryKeys,
             columns=columns,
             assembly=assembly,
+            **options,
         )
 
     def list_tables(self, *, assembly: Optional[str] = None) -> Any:
@@ -272,6 +274,7 @@ class Session:
         *,
         table: str,
         path: str,
+        mode: Optional[str] = None,
         format: Optional[str] = None,
         delimiter: Optional[str] = None,
         decimal: Optional[str] = None,
@@ -282,12 +285,15 @@ class Session:
         types: Optional[str] = None,
         postparse: Optional[dict[str, str]] = None,
         assembly: Optional[str] = None,
+        **options: Any,
     ) -> Any:
         """Import data from files.
 
         Args:
             table: Target table name. Required.
             path: File path on the server. Required.
+            mode: Ingest mode ("merge" or "overwrite"), applied per partition.
+                If omitted, the service defaults to "merge".
             format: File format (csv, parquet, ...).
             delimiter: CSV delimiter.
             decimal: Decimal separator.
@@ -298,6 +304,9 @@ class Session:
             types: Optional type overrides per column.
             postparse: A dictionary of data transforms, made up of column names as keys and q expression strings as values.
             assembly: Assembly to route this call to. Defaults to the session assembly.
+            **options: Any other request field accepted by the import endpoint,
+                forwarded to the service unchanged. ``None`` values are dropped;
+                unknown fields are rejected by the service.
         """
         self._ensure_open()
         self._ensure_mode_ready()
@@ -305,6 +314,7 @@ class Session:
             self,
             table=table,
             path=path,
+            mode=mode,
             format=format,
             delimiter=delimiter,
             decimal=decimal,
@@ -315,6 +325,7 @@ class Session:
             types=types,
             postparse=postparse,
             assembly=assembly,
+            **options,
         )
 
     def import_data(
@@ -322,18 +333,22 @@ class Session:
         *,
         table: str,
         data: Any,
+        mode: Optional[str] = None,
         createTable: Optional[bool] = None,
         columnNames: Optional[list[str]] = None,
         types: Optional[str] = None,
         insert_as: str = "auto",
         transport: str = "auto",
         assembly: Optional[str] = None,
+        **options: Any,
     ) -> Any:
         """Import row data directly.
 
         Args:
             table: Target table name. Required.
             data: Row data. Required.
+            mode: Ingest mode ("merge" or "overwrite"), applied per partition.
+                If omitted, the service defaults to "merge".
             createTable: Create table if it doesn't exist.
             columnNames: Column names for data.
             types: Column types for data. If omitted with createTable=True, inferred from input data.
@@ -342,6 +357,9 @@ class Session:
                 Defaults to "auto", which uses binary for pandas/PyKX table-like data
                 and JSON for plain Python row/object payloads.
             assembly: Assembly to route this call to. Defaults to the session assembly.
+            **options: Any other request field accepted by the import endpoint,
+                forwarded to the service unchanged. ``None`` values are dropped;
+                unknown fields are rejected by the service.
         """
         self._ensure_open()
         self._ensure_mode_ready()
@@ -349,12 +367,14 @@ class Session:
             self,
             table=table,
             data=data,
+            mode=mode,
             createTable=createTable,
             columnNames=columnNames,
             types=types,
             insert_as=insert_as,
             transport=transport,
             assembly=assembly,
+            **options,
         )
 
     def import_database(
@@ -362,18 +382,35 @@ class Session:
         *,
         path: str,
         table: Optional[str] = None,
+        mode: Optional[str] = None,
+        createTable: Optional[bool] = None,
         assembly: Optional[str] = None,
+        **options: Any,
     ) -> Any:
         """Start a batch ingest for a database path or session.
 
         Args:
             path: HDB path. Required.
-            table: Optional target table name.
+            table: Deprecated and ignored. Tables are determined by the database path.
+            mode: Ingest mode ("merge" or "overwrite"), applied per partition.
+                If omitted, the service defaults to "merge".
+            createTable: Create missing tables before ingest. If omitted, defaults to false.
             assembly: Assembly to route this call to. Defaults to the session assembly.
+            **options: Any other request field accepted by the import endpoint,
+                forwarded to the service unchanged. ``None`` values are dropped;
+                unknown fields are rejected by the service.
         """
         self._ensure_open()
         self._ensure_mode_ready()
-        return import_database(self, path=path, table=table, assembly=assembly)
+        return import_database(
+            self,
+            path=path,
+            table=table,
+            mode=mode,
+            createTable=createTable,
+            assembly=assembly,
+            **options,
+        )
 
     def get_import(self, job_id: str, *, assembly: Optional[str] = None) -> Any:
         """Get status of an import job.
@@ -407,6 +444,7 @@ class Session:
         startTS: Optional[Any] = None,
         endTS: Optional[Any] = None,
         assembly: Optional[str] = None,
+        **options: Any,
     ) -> Any:
         """Submit a batch delete job for a table.
 
@@ -422,6 +460,8 @@ class Session:
                 time. Datetimes must be timezone-naive; the window is read as wall-clock.
             endTS: Exclusive end of the deletion window. Defaults to the end of time.
             assembly: Assembly to route this call to. Defaults to the session assembly.
+            **options: Any other request field accepted by the endpoint, forwarded to
+                the service unchanged. ``None`` values are dropped.
         """
         self._ensure_open()
         self._ensure_mode_ready()
@@ -432,6 +472,7 @@ class Session:
             startTS=startTS,
             endTS=endTS,
             assembly=assembly,
+            **options,
         )
 
     def get_delete(self, job_id: str, *, assembly: Optional[str] = None) -> Any:
@@ -477,8 +518,12 @@ class Session:
         temporality: Optional[Any] = None,
         sortCols: Optional[Any] = None,
         limit: Optional[int] = None,
+        assembly: Optional[str] = None,
+        scope: Optional[dict[str, Any]] = None,
+        labels: Optional[dict[str, Any]] = None,
         return_as: Optional[str] = None,
         unwrap: bool = True,
+        **options: Any,
     ) -> Any:
         """Run a structured query.
 
@@ -496,8 +541,16 @@ class Session:
             temporality: Continuous or slice mode.
             sortCols: Sort columns.
             limit: Max rows.
+            assembly: Assembly to route the query to, sent as ``scope.assembly``.
+                Defaults to the session assembly when no ``scope`` or ``labels`` is passed.
+            scope: Query routing selector, sent as the request ``scope`` object in place
+                of the session assembly.
+            labels: Assembly labels to target, sent as the request ``labels`` object in
+                place of the session assembly.
             return_as: Output format: "pykx", "pandas", or "json". Defaults to "json" (REST) or "pykx" (qIPC).
             unwrap: If False, return envelope with header/payload. Defaults to True.
+            **options: Any other request field accepted by the endpoint, forwarded to
+                the service unchanged. ``None`` values are dropped.
         """
         self._ensure_open()
         self._ensure_mode_ready()
@@ -516,8 +569,12 @@ class Session:
             temporality=temporality,
             sortCols=sortCols,
             limit=limit,
+            assembly=assembly,
+            scope=scope,
+            labels=labels,
             return_as=return_as,
             unwrap=unwrap,
+            **options,
         )
 
     def query_sql(
@@ -525,17 +582,38 @@ class Session:
         query: str,
         return_as: Optional[str] = None,
         unwrap: bool = True,
+        *,
+        assembly: Optional[str] = None,
+        scope: Optional[dict[str, Any]] = None,
+        **options: Any,
     ) -> Any:
         """Run a SQL query.
+
+        SQL is routed by ``assembly`` or ``scope`` only. The service does not support
+        ``labels`` for SQL, so passing it raises ``TypeError``.
 
         Args:
             query: SQL string. Required.
             return_as: Output format: "pykx", "pandas", or "json". Defaults to "json" (REST) or "pykx" (qIPC).
             unwrap: If False, return envelope with header/payload. Defaults to True.
+            assembly: Assembly to route the query to, sent as ``scope.assembly``.
+                Defaults to the session assembly when no ``scope`` is passed.
+            scope: Query routing selector, sent as the request ``scope`` object in place
+                of the session assembly.
+            **options: Any other request field accepted by the endpoint, forwarded to
+                the service unchanged. ``None`` values are dropped.
         """
         self._ensure_open()
         self._ensure_mode_ready()
-        return query_sql(self, query=query, return_as=return_as, unwrap=unwrap)
+        return query_sql(
+            self,
+            query=query,
+            return_as=return_as,
+            unwrap=unwrap,
+            assembly=assembly,
+            scope=scope,
+            **options,
+        )
 
     def query_q(
         self,
@@ -543,6 +621,11 @@ class Session:
         agg: Optional[str] = None,
         return_as: Optional[str] = None,
         unwrap: bool = True,
+        *,
+        assembly: Optional[str] = None,
+        scope: Optional[dict[str, Any]] = None,
+        labels: Optional[dict[str, Any]] = None,
+        **options: Any,
     ) -> Any:
         """Run a qSQL query.
 
@@ -551,6 +634,14 @@ class Session:
             agg: Optional aggregation function/lambda.
             return_as: Output format: "pykx", "pandas", or "json". Defaults to "json" (REST) or "pykx" (qIPC).
             unwrap: If False, return envelope with header/payload. Defaults to True.
+            assembly: Assembly to route the query to, sent as ``scope.assembly``.
+                Defaults to the session assembly when no ``scope`` or ``labels`` is passed.
+            scope: Query routing selector, sent as the request ``scope`` object in place
+                of the session assembly.
+            labels: Assembly labels to target, sent as the request ``labels`` object in
+                place of the session assembly.
+            **options: Any other request field accepted by the endpoint, forwarded to
+                the service unchanged. ``None`` values are dropped.
         """
         self._ensure_open()
         self._ensure_mode_ready()
@@ -560,6 +651,10 @@ class Session:
             agg=agg,
             return_as=return_as,
             unwrap=unwrap,
+            assembly=assembly,
+            scope=scope,
+            labels=labels,
+            **options,
         )
 
     def query_preview(
@@ -569,8 +664,12 @@ class Session:
         startTS: Optional[Any] = None,
         endTS: Optional[Any] = None,
         limit: Optional[int] = None,
+        assembly: Optional[str] = None,
+        scope: Optional[dict[str, Any]] = None,
+        labels: Optional[dict[str, Any]] = None,
         return_as: Optional[str] = None,
         unwrap: bool = True,
+        **options: Any,
     ) -> Any:
         """Fetch a small preview sample of a table.
 
@@ -582,8 +681,16 @@ class Session:
             startTS: Inclusive start time. Defaults to the full temporal range.
             endTS: Exclusive end time. Defaults to the full temporal range.
             limit: Max rows to return. Defaults to 1000 server-side.
+            assembly: Assembly to route the query to, sent as ``scope.assembly``.
+                Defaults to the session assembly when no ``scope`` or ``labels`` is passed.
+            scope: Query routing selector, sent as the request ``scope`` object in place
+                of the session assembly.
+            labels: Assembly labels to target, sent as the request ``labels`` object in
+                place of the session assembly.
             return_as: Output format: "pykx", "pandas", or "json". Defaults to "json" (REST) or "pykx" (qIPC).
             unwrap: If False, return envelope with header/payload. Defaults to True.
+            **options: Any other request field accepted by the endpoint, forwarded to
+                the service unchanged. ``None`` values are dropped.
         """
         self._ensure_open()
         self._ensure_mode_ready()
@@ -593,8 +700,85 @@ class Session:
             startTS=startTS,
             endTS=endTS,
             limit=limit,
+            assembly=assembly,
+            scope=scope,
+            labels=labels,
             return_as=return_as,
             unwrap=unwrap,
+            **options,
+        )
+
+    def udf(
+        self,
+        name: str,
+        params: Optional[dict[str, Any]] = None,
+        return_as: Optional[str] = None,
+        unwrap: bool = True,
+        *,
+        assembly: Optional[str] = None,
+        scope: Optional[dict[str, Any]] = None,
+        labels: Optional[dict[str, Any]] = None,
+    ) -> Any:
+        """Call a user-defined function (UDF) registered on the DB Service.
+
+        Args:
+            name: UDF REST path. For a UDF function registered as `.ns.fn`, REST path is "ns/fn". Required.
+            params: Dict the UDF's parameters. Optional.
+            return_as: Output format: "pykx", "pandas", or "json". Defaults to "json" (REST) or "pykx" (qIPC). Always defaults to "pykx" if PyKX is licensed.
+            unwrap: If False, return envelope with header/payload. Defaults to True.
+            assembly: Assembly to route this call to. Defaults to the session assembly.
+            scope: Optional routing scope. Passed as-is in the request.
+            labels: Optional routing labels. Passed as-is in the request.
+        """
+        self._ensure_open()
+        self._ensure_mode_ready()
+        return udf(
+            self,
+            name,
+            params=params,
+            return_as=return_as,
+            unwrap=unwrap,
+            assembly=assembly,
+            scope=scope,
+            labels=labels,
+        )
+
+    def get_meta(
+        self,
+        return_as: Optional[str] = None,
+        unwrap: bool = True,
+        *,
+        assembly: Optional[str] = None,
+        scope: Optional[dict[str, Any]] = None,
+        labels: Optional[dict[str, Any]] = None,
+    ) -> Any:
+        """Return the DB Service metadata (the gateway's ``.kxi.getMeta`` API).
+
+        The metadata is a set of named tables: ``api`` (every callable API, including
+        UDFs, which have ``custom`` set to true, with their parameter metadata),
+        ``assembly``, ``schema``, ``dap``, ``agg`` and ``rc``.
+
+        Args:
+            return_as: Output format: "pykx", "pandas", or "json". Defaults to "json" (REST) or "pykx" (qIPC).
+                Always defaults to "pykx" if PyKX is licensed. "pykx" returns a dictionary of tables,
+                "pandas" a dict of DataFrames, and "json" a dict of lists of records, keyed by table name.
+            unwrap: If False, return envelope with header/payload. Defaults to True.
+            assembly: Assembly to route the request to, sent as ``scope.assembly``.
+                Defaults to the session assembly when no ``scope`` or ``labels`` is passed.
+            scope: Routing selector, sent as the request ``scope`` object in place
+                of the session assembly.
+            labels: Assembly labels to target, sent as the request ``labels`` object in
+                place of the session assembly.
+        """
+        self._ensure_open()
+        self._ensure_mode_ready()
+        return get_meta(
+            self,
+            return_as=return_as,
+            unwrap=unwrap,
+            assembly=assembly,
+            scope=scope,
+            labels=labels,
         )
 
     # ---------- Configuration ----------

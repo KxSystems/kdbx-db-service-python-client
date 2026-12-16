@@ -10,3 +10,12 @@ build/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+venv/
+requirements.txt
+.sonar/
+.coverage
+coverage.xml
+report.xml
+htmlcov/
+.venv/
+uv.lock

@@ -3,7 +3,22 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import date as _date, datetime as _datetime, time as _time
-from typing import Any
+from typing import Any, Optional
+
+from .errors import DbServiceError
+
+
+def validate_required_string(value: Any, name: str) -> None:
+    """Reject a table name or job id that is missing, blank or has unexpected characters.
+
+    Valid table names are ASCII letters, digits and "_", and job ids are UUIDs, so only
+    those characters and "-" are accepted. Anything else could send the request to the
+    wrong endpoint, because these values are placed in the REST path.
+    """
+    if not isinstance(value, str) or not value:
+        raise DbServiceError(f"{name} must be a non-empty string.")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+        raise DbServiceError(f"{name} may only contain ASCII letters, digits, '_' and '-'.")
 
 
 def parse_timestamp_like(x: Any) -> _datetime:
@@ -89,4 +104,18 @@ def to_json_serializable(value: Any) -> Any:
         return to_json_serializable(value.item())
 
     return value
+
+
+def apply_options(body: dict, options: Optional[dict]) -> dict:
+    """Forward extra request fields to the service unchanged.
+
+    Entries whose value is ``None`` are dropped, matching the named keyword
+    arguments, so ``None`` always means "use the service default". The field
+    names are not validated here: the service owns the request schema and
+    rejects or ignores fields it does not recognise.
+    """
+    for key, value in (options or {}).items():
+        if value is not None:
+            body[key] = value
+    return body
 

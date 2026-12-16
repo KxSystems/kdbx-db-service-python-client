@@ -7,27 +7,29 @@ from .errors import DbServiceError
 
 DEFAULT_REST_PATHS: Dict[str, str] = {
     # Query
-    "query_simple": "/api/v0/query/simple",
-    "query_sql": "/api/v0/query/sql",
-    "query_q": "/api/v0/query/q",
-    "query_preview": "/api/v0/query/preview",
+    "query_simple": "/api/v1/query/simple",
+    "query_sql": "/api/v1/query/sql",
+    "query_q": "/api/v1/query/q",
+    "query_preview": "/api/v1/query/preview",
+    "udf": "/api/v1/{name}",
+    "get_meta": "/api/v1/meta",
     # Tables
-    "list_tables": "/api/v0/tables",
-    "describe_table": "/api/v0/tables/{table}",
-    "create_table": "/api/v0/tables/{table}",
-    "drop_table": "/api/v0/tables/{table}",
+    "list_tables": "/api/v1/tables",
+    "describe_table": "/api/v1/tables/{table}",
+    "create_table": "/api/v1/tables/{table}",
+    "drop_table": "/api/v1/tables/{table}",
     # Imports
-    "import_files": "/api/v0/imports/files",
-    "import_data": "/api/v0/imports/data",
-    "import_database": "/api/v0/imports/kdb",
-    "get_import": "/api/v0/imports/{jobId}",
-    "cancel_import": "/api/v0/imports/{jobId}",
+    "import_files": "/api/v1/imports/files",
+    "import_data": "/api/v1/imports/data",
+    "import_database": "/api/v1/imports/kdb",
+    "get_import": "/api/v1/imports/{jobId}",
+    "cancel_import": "/api/v1/imports/{jobId}",
     # Deletes
-    "delete_rows": "/api/v0/deletes",
-    "get_delete": "/api/v0/deletes/{jobId}",
-    "cancel_delete": "/api/v0/deletes/{jobId}",
+    "delete_rows": "/api/v1/deletes",
+    "get_delete": "/api/v1/deletes/{jobId}",
+    "cancel_delete": "/api/v1/deletes/{jobId}",
     # Configuration
-    "export_assembly": "/api/v0/config/assembly",
+    "export_assembly": "/api/v1/config/assembly",
 }
 
 
@@ -47,5 +49,7 @@ def assembly_params(session, assembly: Optional[str] = None) -> Optional[Dict[st
     if target is None:
         return None
     if session.mode != "rest":
-        raise DbServiceError("assembly is only supported in REST mode.")
+        raise DbServiceError(
+            "Only query calls can target an assembly over qIPC. Use REST mode for this call."
+        )
     return {"assembly": target}

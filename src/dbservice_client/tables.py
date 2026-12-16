@@ -4,6 +4,7 @@ from typing import Any, Optional, List
 
 from .endpoints import assembly_params, rest_path
 from .errors import DbServiceError
+from .utils import apply_options, validate_required_string
 
 REST_ACCEPT_JSON = "application/json"
 REST_ACCEPT_BINARY = "application/octet-stream, application/json"
@@ -27,7 +28,9 @@ def create_table(
     primaryKeys: Optional[List[str]] = None,
     columns: List[dict],
     assembly: Optional[str] = None,
+    **options: Any,
 ) -> Any:
+    validate_required_string(table, "table")
     params = assembly_params(session, assembly)
     payload = {"table": table, "columns": columns}
     if description is not None:
@@ -46,6 +49,7 @@ def create_table(
         payload["sortColsDisk"] = sortColsDisk
     if primaryKeys is not None:
         payload["primaryKeys"] = primaryKeys
+    apply_options(payload, options)
 
     if session.mode == "rest":
         path = rest_path(session.options, "create_table", table=table)
@@ -78,6 +82,7 @@ def list_tables(session, *, assembly: Optional[str] = None) -> Any:
 
 
 def describe_table(session, *, table: str, assembly: Optional[str] = None) -> Any:
+    validate_required_string(table, "table")
     params = assembly_params(session, assembly)
     if session.mode == "rest":
         path = rest_path(session.options, "describe_table", table=table)
@@ -87,6 +92,7 @@ def describe_table(session, *, table: str, assembly: Optional[str] = None) -> An
 
 
 def drop_table(session, *, table: str, assembly: Optional[str] = None) -> Any:
+    validate_required_string(table, "table")
     params = assembly_params(session, assembly)
     if session.mode == "rest":
         path = rest_path(session.options, "drop_table", table=table)

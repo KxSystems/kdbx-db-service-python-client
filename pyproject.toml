@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kdbx-db-service-client"
-version = "0.1.1"
+version = "1.0.0"
 description = "Python client for the kdb-x db service (Service Gateway REST + qIPC)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,7 +14,7 @@ authors = [
 ]
 dependencies = [
   "requests>=2.25",
-  "pykx>=4.0.0b5",
+  "pykx>=4.2.0",
 ]
 
 [tool.setuptools]
@@ -23,3 +23,22 @@ package-dir = { "" = "src" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# Needed to run the tests only. Not installed with the package.
+[dependency-groups]
+test = [
+  "pytest>=9",
+  "pytest-cov",
+  "pandas",
+  "numpy",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.coverage.run]
+source = ["dbservice_client"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90

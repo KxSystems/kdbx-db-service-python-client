@@ -3,10 +3,12 @@ from __future__ import annotations
 import datetime as _dt
 import math
 import re
+import warnings
 from typing import Any, Optional, List
 
 from .endpoints import assembly_params, rest_path
 from .errors import DbServiceError
+from .utils import apply_options, validate_required_string
 
 REST_ACCEPT_JSON = "application/json"
 REST_ACCEPT_BINARY = "application/octet-stream, application/json"
@@ -31,6 +33,7 @@ def import_files(
     *,
     table: str,
     path: str,
+    mode: Optional[str] = None,
     format: Optional[str] = None,
     delimiter: Optional[str] = None,
     decimal: Optional[str] = None,
@@ -41,9 +44,20 @@ def import_files(
     types: Optional[str] = None,
     postparse: Optional[dict[str, str]] = None,
     assembly: Optional[str] = None,
+    **options: Any,
 ) -> Any:
+    """Import files, optionally using ``mode`` (``merge`` or ``overwrite``).
+
+    Omitted mode and createTable values use the service defaults (merge and false).
+    Any other keyword argument is forwarded to the service as a request field
+    unchanged; ``None`` values are dropped and unknown fields are rejected by
+    the service.
+    """
+    validate_required_string(table, "table")
     params = assembly_params(session, assembly)
     body = {"table": table, "path": path}
+    if mode is not None:
+        body["mode"] = mode
     if format is not None:
         body["format"] = format
     if delimiter is not None:
@@ -62,6 +76,7 @@ def import_files(
         body["types"] = types
     if postparse is not None:
         body["postparse"] = postparse
+    apply_options(body, options)
     if session.mode == "rest":
         return session._rest.request(
             "POST",
@@ -78,13 +93,23 @@ def import_data(
     *,
     table: str,
     data: Any,
+    mode: Optional[str] = None,
     createTable: Optional[bool] = None,
     columnNames: Optional[List[str]] = None,
     types: Optional[str] = None,
     insert_as: str = "auto",
     transport: str = "auto",
     assembly: Optional[str] = None,
+    **options: Any,
 ) -> Any:
+    """Import data, optionally using ``mode`` (``merge`` or ``overwrite``).
+
+    Omitted mode and createTable values use the service defaults (merge and false).
+    Any other keyword argument is forwarded to the service as a request field
+    unchanged; ``None`` values are dropped and unknown fields are rejected by
+    the service. The options apply to both JSON and binary transport.
+    """
+    validate_required_string(table, "table")
     params = assembly_params(session, assembly)
     if transport not in ("auto", "json", "binary"):
         raise DbServiceError("transport must be one of: 'auto', 'json', 'binary'")
@@ -100,6 +125,8 @@ def import_data(
                 columnNames=columnNames,
                 types=types,
                 insert_as=insert_as,
+                mode=mode,
+                options=options,
             )
             raw = _encode_binary_payload(body)
             return session._rest.request(
@@ -121,6 +148,8 @@ def import_data(
         # For object-shaped payloads, infer column order from first record when not provided.
         final_column_names = list(normalized_data[0].keys())
     body = {"table": table, "data": normalized_data}
+    if mode is not None:
+        body["mode"] = mode
     inferred_column_types = None
     if createTable:
         if not types:
@@ -139,6 +168,7 @@ def import_data(
         body["types"] = types
     elif inferred_column_types is not None:
         body["types"] = inferred_column_types
+    apply_options(body, options)
     if session.mode == "rest":
         return session._rest.request(
             "POST",
@@ -155,12 +185,33 @@ def import_database(
     *,
     path: str,
     table: Optional[str] = None,
+    mode: Optional[str] = None,
+    createTable: Optional[bool] = None,
     assembly: Optional[str] = None,
+    **options: Any,
 ) -> Any:
+    """Import a kdb database path using ``merge`` or ``overwrite`` mode.
+
+    Omitted mode and createTable values use the service defaults (merge and false).
+    Any other keyword argument is forwarded to the service as a request field
+    unchanged; ``None`` values are dropped and unknown fields are rejected by
+    the service. The table argument is deprecated and ignored; tables are
+    determined by path.
+    """
     params = assembly_params(session, assembly)
-    body = {"path": path}
     if table is not None:
-        body["table"] = table
+        warnings.warn(
+            "The 'table' argument to import_database is deprecated and ignored; "
+            "tables are determined by the database path.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+    body = {"path": path}
+    if mode is not None:
+        body["mode"] = mode
+    if createTable is not None:
+        body["createTable"] = createTable
+    apply_options(body, options)
     if session.mode == "rest":
         return session._rest.request(
             "POST",
@@ -173,6 +224,7 @@ def import_database(
 
 
 def get_import(session, *, job_id: str, assembly: Optional[str] = None) -> Any:
+    validate_required_string(job_id, "job_id")
     params = assembly_params(session, assembly)
     if session.mode == "rest":
         path = rest_path(session.options, "get_import", jobId=job_id)
@@ -181,6 +233,7 @@ def get_import(session, *, job_id: str, assembly: Optional[str] = None) -> Any:
 
 
 def cancel_import(session, *, job_id: str, assembly: Optional[str] = None) -> Any:
+    validate_required_string(job_id, "job_id")
     params = assembly_params(session, assembly)
     if session.mode == "rest":
         path = rest_path(session.options, "cancel_import", jobId=job_id)
@@ -223,8 +276,12 @@ def _build_binary_import_data_payload(
     columnNames: Optional[List[str]],
     types: Optional[str],
     insert_as: str,
+    mode: Optional[str] = None,
+    options: Optional[dict] = None,
 ) -> dict:
     body = {"table": table}
+    if mode is not None:
+        body["mode"] = mode
 
     # For binary transport, keep table-like inputs in columnar form when possible.
     # This avoids forcing table inputs through row-oriented Python normalization first.
@@ -251,6 +308,7 @@ def _build_binary_import_data_payload(
         body["columnNames"] = columnNames
     if types is not None:
         body["types"] = types
+    apply_options(body, options)
     return body
 
 
